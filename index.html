@@ -253,6 +253,14 @@
             background: rgba(255, 255, 255, 0.25);
             transform: translateY(-3px);
         }
+        .platform-icon i {
+            font-size: 20px;
+        }
+        .aba-info {
+            font-size: 16px;
+            font-weight: bold;
+            color: #005596;
+        }
         @keyframes popUp {
             0% { opacity: 0; transform: translateY(20px); }
             100% { opacity: 1; transform: translateY(0); }
@@ -318,18 +326,10 @@
 
         <div class="result" id="result"></div>
 
-        <div class="platforms">
-            <div class="platform-icon" style="--i: 1;"><i class="fa-brands fa-youtube" style="color: #ff0000; font-size: 20px;"></i><span>YouTube</span></div>
-            <div class="platform-icon" style="--i: 2;"><i class="fa-brands fa-tiktok" style="color: #ffffff; font-size: 20px;"></i><span>TikTok</span></div>
-            <div class="platform-icon" style="--i: 3;"><i class="fa-brands fa-instagram" style="color: #E1306C; font-size: 20px;"></i><span>Instagram</span></div>
-            <div class="platform-icon" style="--i: 4;"><i class="fa-brands fa-facebook" style="color: #1877F2; font-size: 20px;"></i><span>Facebook</span></div>
-            <div class="platform-icon" style="--i: 5;"><i class="fa-brands fa-x-twitter" style="color: #ffffff; font-size: 20px;"></i><span>Twitter (X)</span></div>
-            <div class="platform-icon" style="--i: 6;"><i class="fa-brands fa-pinterest" style="color: #E60023; font-size: 20px;"></i><span>Pinterest</span></div>
-            <div class="platform-icon" style="--i: 7;"><i class="fa-brands fa-reddit" style="color: #FF4500; font-size: 20px;"></i><span>Reddit</span></div>
-        </div>
+        <div class="platforms" id="platformsList"></div>
 
         <!-- ប៊ូតុង Donate -->
-        <button class="aba-btn" onclick="document.getElementById('donateModal').style.display='flex'">
+        <button class="aba-btn" onclick="toggleModal(true)">
             <i class="fa-solid fa-mug-hot"></i> ឧបត្ថម្ភកាហ្វេ (Donate ABA)
         </button>
     </div>
@@ -337,36 +337,91 @@
     <!-- ផ្ទាំង Modal សម្រាប់ ABA -->
     <div id="donateModal" class="modal">
         <div class="modal-content">
-            <span class="close-btn" onclick="document.getElementById('donateModal').style.display='none'">&times;</span>
+            <span class="close-btn" onclick="toggleModal(false)">&times;</span>
             <h2 style="margin-top:0; color:#005596;">ABA Bank</h2>
             <p>អរគុណសម្រាប់ការគាំទ្រ! 🙏</p>
             <img src="/DATE/abadonate.jpg" alt="ABA QR Code">
-            <div style="font-size: 16px; font-weight: bold; color: #005596;">ឈ្មោះ: BROS NOP</div>
-            <div style="font-size: 16px; font-weight: bold; color: #005596;">KHR: 008 160 272</div>
-            <div style="font-size: 16px; font-weight: bold; color: #005596;">USD: 500 225 239</div>
+            <div class="aba-info">ឈ្មោះ: BROS NOP</div>
+            <div class="aba-info">KHR: 008 160 272</div>
+            <div class="aba-info">USD: 500 225 239</div>
         </div>
     </div>
 
     <script src="/socket.io/socket.io.js"></script>
     <script>
-        // មុខងារប្តូរ និងរក្សាទុក Theme
+        // --- Shared UI Utilities ---
+
+        const resultDiv = document.getElementById('result');
+        const donateModal = document.getElementById('donateModal');
+
+        function toggleModal(show) {
+            donateModal.style.display = show ? 'flex' : 'none';
+        }
+
+        function showResultLoading(message) {
+            resultDiv.innerHTML = `
+                <p class="loading">${message}</p>
+                <div class="progress-bar-container">
+                    <div class="progress-bar" id="progressBar">0%</div>
+                </div>
+            `;
+        }
+
+        function showResultError(message) {
+            resultDiv.innerHTML = `<p style="color:#ff6666;">${message}</p>`;
+        }
+
+        function showResultSuccess(data) {
+            resultDiv.innerHTML = `
+                <h3>${data.title}</h3>
+                ${data.thumbnail ? `<img src="${data.thumbnail}" width="320" style="border-radius:12px; margin:15px 0;">` : ''}
+                <div class="progress-bar-container">
+                    <div class="progress-bar success" style="width: 100%;">100% រួចរាល់</div>
+                </div>
+                <br>
+                <a href="${data.downloadUrl}" download>
+                    <button style="background:#00cc66;">⬇️ ទាញយក Video MP4</button>
+                </a>
+            `;
+        }
+
+        function renderPlatforms() {
+            const platforms = [
+                { icon: 'fa-youtube', color: '#ff0000', name: 'YouTube' },
+                { icon: 'fa-tiktok', color: '#ffffff', name: 'TikTok' },
+                { icon: 'fa-instagram', color: '#E1306C', name: 'Instagram' },
+                { icon: 'fa-facebook', color: '#1877F2', name: 'Facebook' },
+                { icon: 'fa-x-twitter', color: '#ffffff', name: 'Twitter (X)' },
+                { icon: 'fa-pinterest', color: '#E60023', name: 'Pinterest' },
+                { icon: 'fa-reddit', color: '#FF4500', name: 'Reddit' },
+            ];
+            const container = document.getElementById('platformsList');
+            container.innerHTML = platforms.map((p, i) =>
+                `<div class="platform-icon" style="--i: ${i + 1};">`
+                + `<i class="fa-brands ${p.icon}" style="color: ${p.color};"></i>`
+                + `<span>${p.name}</span></div>`
+            ).join('');
+        }
+
+        // --- Theme ---
+
         function setTheme(theme) {
             document.body.className = theme;
             localStorage.setItem('savedTheme', theme);
         }
-        // ដំណើរការ Theme ដែលបានរើសពីមុន
         const savedTheme = localStorage.getItem('savedTheme') || 'theme-default';
         document.body.className = savedTheme;
 
-        // បិទផ្ទាំង Donate នៅពេលចុចខាងក្រៅ
-        window.onclick = function(event) {
-            const modal = document.getElementById('donateModal');
-            if (event.target === modal) {
-                modal.style.display = "none";
-            }
-        }
+        // --- Modal backdrop click ---
 
-        // --- ផ្នែក Socket.IO ---
+        window.onclick = function(event) {
+            if (event.target === donateModal) {
+                toggleModal(false);
+            }
+        };
+
+        // --- Socket.IO ---
+
         const socket = io();
         let socketId = null;
 
@@ -374,13 +429,11 @@
             socketId = socket.id;
         });
 
-        // ស្ដាប់ Event សម្រាប់ Progress
         socket.on('downloadProgress', (data) => {
             const progressBar = document.getElementById('progressBar');
             if (progressBar) {
                 const percentage = Math.round(data.progress);
                 progressBar.style.width = percentage + '%';
-                
                 if (percentage >= 100) {
                     progressBar.classList.add('success');
                     progressBar.textContent = 'កំពុងបញ្ចប់...';
@@ -390,28 +443,17 @@
             }
         });
 
-        // ស្ដាប់ Event ពេលទាញយករួចរាល់
         socket.on('downloadComplete', (data) => {
-            const resultDiv = document.getElementById('result');
             if (data.success) {
-                resultDiv.innerHTML = `
-                    <h3>${data.title}</h3>
-                    ${data.thumbnail ? `<img src="${data.thumbnail}" width="320" style="border-radius:12px; margin:15px 0;">` : ''}
-                    <div class="progress-bar-container">
-                        <div class="progress-bar success" style="width: 100%;">100% រួចរាល់</div>
-                    </div>
-                    <br>
-                    <a href="${data.downloadUrl}" download>
-                        <button style="background:#00cc66;">⬇️ ទាញយក Video MP4</button>
-                    </a>
-                `;
+                showResultSuccess(data);
             }
         });
 
-        // ស្ដាប់ Event ពេលមានបញ្ហា
         socket.on('downloadError', (data) => {
-            document.getElementById('result').innerHTML = `<p style="color:#ff6666;">${data.error}</p>`;
+            showResultError(data.error);
         });
+
+        // --- User Actions ---
 
         async function pasteFromClipboard() {
             try {
@@ -430,32 +472,27 @@
 
             const url = document.getElementById('urlInput').value.trim();
             const quality = document.getElementById('qualitySelect').value;
-            const resultDiv = document.getElementById('result');
 
             if (!url) {
                 alert('⚠️ សូមបញ្ចូល URL វីដេអូ!');
                 return;
             }
 
-            // បង្ហាញ Progress Bar ភ្លាមៗ
-            resultDiv.innerHTML = `
-                <p class="loading">កំពុងចាប់ផ្តើមទាញយក...</p>
-                <div class="progress-bar-container">
-                    <div class="progress-bar" id="progressBar">0%</div>
-                </div>
-            `;
+            showResultLoading('កំពុងចាប់ផ្តើមទាញយក...');
 
-            // បញ្ជូន Request ទៅ Server
             fetch('/download', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ url, quality, socketId })
-            }).catch(err => {
-                resultDiv.innerHTML = `<p style="color:#ff6666;">មានបញ្ហាក្នុងការទាក់ទង server។ សូមព្យាយាមម្តងទៀត។</p>`;
+            }).catch(() => {
+                showResultError('មានបញ្ហាក្នុងការទាក់ទង server។ សូមព្យាយាមម្តងទៀត។');
             });
-            
-            document.getElementById('urlInput').value = ''; // លុប Link ចេញពីប្រអប់
+
+            document.getElementById('urlInput').value = '';
         }
+
+        // --- Initialize ---
+        renderPlatforms();
     </script>
 </body>
 </html>

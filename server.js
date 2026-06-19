@@ -19,8 +19,13 @@ app.use('/DATE', express.static(path.join(__dirname, 'DATE')));
 
 // ថតសម្រាប់រក្សាទុកវីដេអូ
 const downloadsDir = path.join(__dirname, 'downloads');
-if (!fs.existsSync(downloadsDir)) {
-    fs.mkdirSync(downloadsDir, { recursive: true });
+try {
+    if (!fs.existsSync(downloadsDir)) {
+        fs.mkdirSync(downloadsDir, { recursive: true });
+    }
+} catch (err) {
+    console.error('Failed to create downloads directory:', err.message);
+    process.exit(1);
 }
 
 // គ្រប់គ្រងការភ្ជាប់ពី Client
@@ -46,6 +51,10 @@ app.post('/download', (req, res) => {
     (async () => {
         try {
             const info = await youtubedl(url, { dumpSingleJson: true, noWarnings: true, preferFreeFormats: true });
+            if (!info || !info.title) {
+                io.to(socketId).emit('downloadError', { error: 'មិនអាចទាញយកព័ត៌មានវីដេអូបានទេ។ សូមពិនិត្យ URL ម្តងទៀត។' });
+                return;
+            }
             const safeTitle = info.title.replace(/[^a-zA-Z0-9ក-៩]/g, '_').substring(0, 100);
             const outputPath = path.join(downloadsDir, `${safeTitle}.%(ext)s`);
 
@@ -64,14 +73,30 @@ app.post('/download', (req, res) => {
                 forceIpv4: true
             });
 
+            // តាមដាន stderr សម្រាប់កំហុស
+            let stderrOutput = '';
+            if (ytdlProcess.stderr) {
+                ytdlProcess.stderr.on('data', (data) => {
+                    stderrOutput += data.toString();
+                });
+            }
+
             // តាមដាន Output ដើម្បីចាប់យកភាគរយ
-            ytdlProcess.stdout.on('data', (data) => {
-                const output = data.toString();
-                const progressMatch = output.match(/\[download\]\s+([0-9\.]+)%/);
-                if (progressMatch && progressMatch[1]) {
-                    const percentage = parseFloat(progressMatch[1]);
-                    io.to(socketId).emit('downloadProgress', { progress: percentage });
-                }
+            if (ytdlProcess.stdout) {
+                ytdlProcess.stdout.on('data', (data) => {
+                    const output = data.toString();
+                    const progressMatch = output.match(/\[download\]\s+([0-9\.]+)%/);
+                    if (progressMatch && progressMatch[1]) {
+                        const percentage = parseFloat(progressMatch[1]);
+                        io.to(socketId).emit('downloadProgress', { progress: percentage });
+                    }
+                });
+            }
+
+            // ដោះស្រាយកំហុសពេល process មិនអាចចាប់ផ្តើមបាន
+            ytdlProcess.on('error', (err) => {
+                console.error('Failed to start download process:', err.message);
+                io.to(socketId).emit('downloadError', { error: 'មិនអាចចាប់ផ្តើមដំណើរការទាញយកបានទេ។ សូមពិនិត្យថា yt-dlp ត្រូវបានដំឡើង។' });
             });
 
             // នៅពេលដំណើរការចប់
@@ -85,10 +110,14 @@ app.post('/download', (req, res) => {
                         downloadUrl: `/download-file/${finalFileName}`,
                     });
                     if (process.platform === 'win32') {
-                        exec(`explorer.exe "${downloadsDir}"`);
+                        exec(`explorer.exe "${downloadsDir}"`, (err) => {
+                            if (err) console.error('Failed to open downloads folder:', err.message);
+                        });
                     }
                 } else {
-                    io.to(socketId).emit('downloadError', { error: 'ការទាញយកបានបរាជ័យ។' });
+                    const errorDetail = stderrOutput.trim().split('\n').pop() || 'ការទាញយកបានបរាជ័យ។';
+                    console.error(`Download failed with code ${code}:`, stderrOutput);
+                    io.to(socketId).emit('downloadError', { error: `ការទាញយកបានបរាជ័យ។ (${errorDetail})` });
                 }
             });
 
@@ -101,10 +130,21 @@ app.post('/download', (req, res) => {
 
 // Serve ឯកសារសម្រាប់ download
 app.get('/download-file/:filename', (req, res) => {
-    const file = path.join(downloadsDir, req.params.filename);
-    
+    const filename = req.params.filename;
+    const file = path.join(downloadsDir, filename);
+
+    // ការពារ path traversal attack
+    if (!file.startsWith(downloadsDir + path.sep) && file !== downloadsDir) {
+        return res.status(400).send('Invalid filename');
+    }
+
     if (fs.existsSync(file)) {
-        res.download(file);
+        res.download(file, (err) => {
+            if (err && !res.headersSent) {
+                console.error('File download error:', err.message);
+                res.status(500).send('Error downloading file');
+            }
+        });
     } else {
         res.status(404).send('File not found');
     }
@@ -112,4 +152,11 @@ app.get('/download-file/:filename', (req, res) => {
 
 server.listen(PORT, () => {
     console.log(`🚀 Server ដំណើរការនៅ http://localhost:${PORT}`);
+}).on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+        console.error(`Port ${PORT} is already in use. Please use a different port.`);
+    } else {
+        console.error('Server failed to start:', err.message);
+    }
+    process.exit(1);
 });

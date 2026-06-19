@@ -17,11 +17,38 @@ app.use(express.json());
 app.use(express.static('public'));
 app.use('/DATE', express.static(path.join(__dirname, 'DATE')));
 
-// ថតសម្រាប់រក្សាទុកវីដេអូ
-const downloadsDir = path.join(__dirname, 'downloads');
-if (!fs.existsSync(downloadsDir)) {
-    fs.mkdirSync(downloadsDir, { recursive: true });
+// --- Shared Utilities ---
+
+function ensureDir(dirPath) {
+    if (!fs.existsSync(dirPath)) {
+        fs.mkdirSync(dirPath, { recursive: true });
+    }
 }
+
+function notifyClient(socketId, event, payload) {
+    io.to(socketId).emit(event, payload);
+}
+
+function buildFormatOption(quality) {
+    const base = 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best';
+    if (quality && quality !== 'best') {
+        return `bestvideo[height<=${quality}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${quality}][ext=mp4]/best`;
+    }
+    return base;
+}
+
+function serveFileDownload(res, filePath) {
+    if (fs.existsSync(filePath)) {
+        res.download(filePath);
+    } else {
+        res.status(404).send('File not found');
+    }
+}
+
+// --- End Shared Utilities ---
+
+const downloadsDir = path.join(__dirname, 'downloads');
+ensureDir(downloadsDir);
 
 // គ្រប់គ្រងការភ្ជាប់ពី Client
 io.on('connection', (socket) => {
@@ -49,10 +76,7 @@ app.post('/download', (req, res) => {
             const safeTitle = info.title.replace(/[^a-zA-Z0-9ក-៩]/g, '_').substring(0, 100);
             const outputPath = path.join(downloadsDir, `${safeTitle}.%(ext)s`);
 
-            let formatOption = 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best';
-            if (quality && quality !== 'best') {
-                formatOption = `bestvideo[height<=${quality}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${quality}][ext=mp4]/best`;
-            }
+            const formatOption = buildFormatOption(quality);
 
             const ytdlProcess = youtubedl.exec(url, {
                 output: outputPath,
@@ -70,15 +94,15 @@ app.post('/download', (req, res) => {
                 const progressMatch = output.match(/\[download\]\s+([0-9\.]+)%/);
                 if (progressMatch && progressMatch[1]) {
                     const percentage = parseFloat(progressMatch[1]);
-                    io.to(socketId).emit('downloadProgress', { progress: percentage });
+                    notifyClient(socketId, 'downloadProgress', { progress: percentage });
                 }
             });
 
             // នៅពេលដំណើរការចប់
             ytdlProcess.on('close', (code) => {
-                if (code === 0) { // បើជោគជ័យ
+                if (code === 0) {
                     const finalFileName = `${safeTitle}.mp4`;
-                    io.to(socketId).emit('downloadComplete', {
+                    notifyClient(socketId, 'downloadComplete', {
                         success: true,
                         title: info.title,
                         thumbnail: info.thumbnail || '',
@@ -88,13 +112,13 @@ app.post('/download', (req, res) => {
                         exec(`explorer.exe "${downloadsDir}"`);
                     }
                 } else {
-                    io.to(socketId).emit('downloadError', { error: 'ការទាញយកបានបរាជ័យ។' });
+                    notifyClient(socketId, 'downloadError', { error: 'ការទាញយកបានបរាជ័យ។' });
                 }
             });
 
         } catch (error) {
             console.error(error);
-            io.to(socketId).emit('downloadError', { error: 'មិនអាចទាញយកបានទេ។ សូមពិនិត្យ URL ម្តងទៀត។' });
+            notifyClient(socketId, 'downloadError', { error: 'មិនអាចទាញយកបានទេ។ សូមពិនិត្យ URL ម្តងទៀត។' });
         }
     })();
 });
@@ -102,12 +126,7 @@ app.post('/download', (req, res) => {
 // Serve ឯកសារសម្រាប់ download
 app.get('/download-file/:filename', (req, res) => {
     const file = path.join(downloadsDir, req.params.filename);
-    
-    if (fs.existsSync(file)) {
-        res.download(file);
-    } else {
-        res.status(404).send('File not found');
-    }
+    serveFileDownload(res, file);
 });
 
 server.listen(PORT, () => {

@@ -374,6 +374,18 @@
             socketId = socket.id;
         });
 
+        socket.on('connect_error', (err) => {
+            console.error('Socket connection error:', err.message);
+            document.getElementById('result').innerHTML = `<p style="color:#ff6666;">មិនអាចភ្ជាប់ទៅ Server បានទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិតរបស់អ្នក។</p>`;
+        });
+
+        socket.on('disconnect', (reason) => {
+            socketId = null;
+            if (reason === 'io server disconnect') {
+                socket.connect();
+            }
+        });
+
         // ស្ដាប់ Event សម្រាប់ Progress
         socket.on('downloadProgress', (data) => {
             const progressBar = document.getElementById('progressBar');
@@ -405,6 +417,8 @@
                         <button style="background:#00cc66;">⬇️ ទាញយក Video MP4</button>
                     </a>
                 `;
+            } else {
+                resultDiv.innerHTML = `<p style="color:#ff6666;">${data.error || 'ការទាញយកបានបរាជ័យ។ សូមព្យាយាមម្តងទៀត។'}</p>`;
             }
         });
 
@@ -450,6 +464,14 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ url, quality, socketId })
+            }).then(response => {
+                if (!response.ok) {
+                    return response.json().then(data => {
+                        resultDiv.innerHTML = `<p style="color:#ff6666;">${data.error || 'Server error: ' + response.status}</p>`;
+                    }).catch(() => {
+                        resultDiv.innerHTML = `<p style="color:#ff6666;">Server error: ${response.status} ${response.statusText}</p>`;
+                    });
+                }
             }).catch(err => {
                 resultDiv.innerHTML = `<p style="color:#ff6666;">មានបញ្ហាក្នុងការទាក់ទង server។ សូមព្យាយាមម្តងទៀត។</p>`;
             });

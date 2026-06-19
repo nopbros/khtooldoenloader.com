@@ -6,6 +6,7 @@ const fs = require('fs');
 const { exec } = require('child_process'); // For opening folder
 const http = require('http');
 const { Server } = require("socket.io");
+const { sanitizeTitle, buildFormatOption, validateDownloadRequest, ensureDirectory, resolveDownloadFile } = require('./utils');
 
 const app = express();
 const server = http.createServer(app);
@@ -19,9 +20,7 @@ app.use('/DATE', express.static(path.join(__dirname, 'DATE')));
 
 // ថតសម្រាប់រក្សាទុកវីដេអូ
 const downloadsDir = path.join(__dirname, 'downloads');
-if (!fs.existsSync(downloadsDir)) {
-    fs.mkdirSync(downloadsDir, { recursive: true });
-}
+ensureDirectory(downloadsDir);
 
 // គ្រប់គ្រងការភ្ជាប់ពី Client
 io.on('connection', (socket) => {
@@ -35,8 +34,9 @@ io.on('connection', (socket) => {
 app.post('/download', (req, res) => {
     const { url, quality, socketId } = req.body;
 
-    if (!url || !socketId) {
-        return res.status(400).json({ error: 'សូមបញ្ចូល URL និង Socket ID' });
+    const validationError = validateDownloadRequest(req.body);
+    if (validationError) {
+        return res.status(400).json({ error: validationError });
     }
 
     // ឆ្លើយតបទៅ Client ភ្លាមៗថាដំណើរការបានចាប់ផ្តើម
@@ -46,13 +46,10 @@ app.post('/download', (req, res) => {
     (async () => {
         try {
             const info = await youtubedl(url, { dumpSingleJson: true, noWarnings: true, preferFreeFormats: true });
-            const safeTitle = info.title.replace(/[^a-zA-Z0-9ក-៩]/g, '_').substring(0, 100);
+            const safeTitle = sanitizeTitle(info.title);
             const outputPath = path.join(downloadsDir, `${safeTitle}.%(ext)s`);
 
-            let formatOption = 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best';
-            if (quality && quality !== 'best') {
-                formatOption = `bestvideo[height<=${quality}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${quality}][ext=mp4]/best`;
-            }
+            const formatOption = buildFormatOption(quality);
 
             const ytdlProcess = youtubedl.exec(url, {
                 output: outputPath,
@@ -101,10 +98,10 @@ app.post('/download', (req, res) => {
 
 // Serve ឯកសារសម្រាប់ download
 app.get('/download-file/:filename', (req, res) => {
-    const file = path.join(downloadsDir, req.params.filename);
+    const { filePath, exists } = resolveDownloadFile(downloadsDir, req.params.filename);
     
-    if (fs.existsSync(file)) {
-        res.download(file);
+    if (exists) {
+        res.download(filePath);
     } else {
         res.status(404).send('File not found');
     }

@@ -1,9 +1,10 @@
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 const youtubedl = require('youtube-dl-exec');
 const path = require('path');
 const fs = require('fs');
-const { exec } = require('child_process'); // For opening folder
 const http = require('http');
 const { Server } = require("socket.io");
 
@@ -12,8 +13,30 @@ const server = http.createServer(app);
 const io = new Server(server);
 const PORT = process.env.PORT || 3000;
 
-app.use(cors());
-app.use(express.json());
+// Security headers
+app.use(helmet({
+    contentSecurityPolicy: false, // Disabled due to inline styles/scripts in index.html
+    crossOriginEmbedderPolicy: false,
+}));
+
+// CORS — restrict to known origins (adjust for production domain)
+const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS.split(',')
+    : ['http://localhost:3000'];
+
+app.use(cors({
+    origin: ALLOWED_ORIGINS,
+    methods: ['GET', 'POST'],
+}));
+
+// Rate limiting — prevent abuse of download endpoint
+const downloadLimiter = rateLimit({
+    windowMs: 60 * 1000, // 1 minute
+    max: 10, // max 10 download requests per minute per IP
+    message: { error: 'Too many requests. Please try again later.' },
+});
+
+app.use(express.json({ limit: '1kb' }));
 app.use(express.static('public'));
 app.use('/DATE', express.static(path.join(__dirname, 'DATE')));
 
@@ -31,12 +54,41 @@ io.on('connection', (socket) => {
   });
 });
 
+// Allowed URL patterns for video platforms (prevent SSRF)
+const ALLOWED_URL_PATTERNS = [
+    /^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//,
+    /^https?:\/\/(www\.|vm\.)?tiktok\.com\//,
+    /^https?:\/\/(www\.)?instagram\.com\//,
+    /^https?:\/\/(www\.)?(facebook\.com|fb\.watch)\//,
+    /^https?:\/\/(www\.)?(twitter\.com|x\.com)\//,
+    /^https?:\/\/(www\.)?pinterest\.com\//,
+    /^https?:\/\/(www\.)?reddit\.com\//,
+    /^https?:\/\/(www\.)?dailymotion\.com\//,
+    /^https?:\/\/(www\.)?vimeo\.com\//,
+];
+
+const ALLOWED_QUALITIES = ['best', '2160', '1440', '1080', '720', '480', '360'];
+
+function isValidUrl(url) {
+    return ALLOWED_URL_PATTERNS.some(pattern => pattern.test(url));
+}
+
 // Route ទាញយកវីដេអូ
-app.post('/download', (req, res) => {
+app.post('/download', downloadLimiter, (req, res) => {
     const { url, quality, socketId } = req.body;
 
     if (!url || !socketId) {
         return res.status(400).json({ error: 'សូមបញ្ចូល URL និង Socket ID' });
+    }
+
+    // Validate URL against allowlist to prevent SSRF
+    if (!isValidUrl(url)) {
+        return res.status(400).json({ error: 'URL is not from a supported video platform.' });
+    }
+
+    // Validate quality parameter
+    if (quality && !ALLOWED_QUALITIES.includes(quality)) {
+        return res.status(400).json({ error: 'Invalid quality option.' });
     }
 
     // ឆ្លើយតបទៅ Client ភ្លាមៗថាដំណើរការបានចាប់ផ្តើម
@@ -82,11 +134,8 @@ app.post('/download', (req, res) => {
                         success: true,
                         title: info.title,
                         thumbnail: info.thumbnail || '',
-                        downloadUrl: `/download-file/${finalFileName}`,
+                        downloadUrl: `/download-file/${encodeURIComponent(finalFileName)}`,
                     });
-                    if (process.platform === 'win32') {
-                        exec(`explorer.exe "${downloadsDir}"`);
-                    }
                 } else {
                     io.to(socketId).emit('downloadError', { error: 'ការទាញយកបានបរាជ័យ។' });
                 }
@@ -99,10 +148,16 @@ app.post('/download', (req, res) => {
     })();
 });
 
-// Serve ឯកសារសម្រាប់ download
+// Serve ឯកសារសម្រាប់ download (with path traversal protection)
 app.get('/download-file/:filename', (req, res) => {
-    const file = path.join(downloadsDir, req.params.filename);
-    
+    const filename = path.basename(req.params.filename); // Strip any directory components
+    const file = path.join(downloadsDir, filename);
+
+    // Ensure resolved path is still within downloadsDir (defense in depth)
+    if (!file.startsWith(downloadsDir + path.sep)) {
+        return res.status(400).send('Invalid filename');
+    }
+
     if (fs.existsSync(file)) {
         res.download(file);
     } else {
